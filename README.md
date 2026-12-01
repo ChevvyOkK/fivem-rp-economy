@@ -1,12 +1,45 @@
+<div align="center">
+
 # fivem-rp-economy
 
+**Ресурс экономики для FiveM: наличные, банк, предметы и передачи, которые нельзя задюпать.**
+
 [![CI](https://github.com/ChevvyOkK/fivem-rp-economy/actions/workflows/ci.yml/badge.svg)](https://github.com/ChevvyOkK/fivem-rp-economy/actions/workflows/ci.yml)
+![Node.js](https://img.shields.io/badge/Node.js-16%20server%20%7C%2022%20dev-339933?logo=nodedotjs&logoColor=white)
+![TypeScript](https://img.shields.io/badge/TypeScript-5-3178c6?logo=typescript&logoColor=white)
+![MariaDB](https://img.shields.io/badge/MariaDB-11.4-003545?logo=mariadb&logoColor=white)
+![oxmysql](https://img.shields.io/badge/oxmysql-transactions-2a2a2a)
+![Lua](https://img.shields.io/badge/Lua-exports-2c2d72?logo=lua&logoColor=white)
+![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)
+
+</div>
 
 Ресурс экономики для FiveM на TypeScript: наличные, банк, предметы и передачи между игроками, которые нельзя задюпать. Не привязан к ESX или QBCore: другие ресурсы (работы, магазины) пользуются им через exports, в том числе из Lua. В комплекте пример магазина на Lua.
 
 Главная задача — целостность. Деньги и предметы не появляются из ниоткуда, даже когда модифицированный клиент шлёт двадцать запросов одновременно. Это проверяют тесты на настоящей MariaDB.
 
-## Что внутри
+## Кратко
+
+- **Целостность важнее всего.** Каждая операция с деньгами или предметами идёт одной транзакцией: блокировка строк по возрастанию id, условный `UPDATE`, запись в журнал `economy_ledger`.
+- **Схема как последний рубеж:** `INT UNSIGNED`, `CHECK` на размер стека, внешние ключи.
+- **35 юнит-тестов и 17 интеграционных** на MariaDB 11.4 в GitHub Actions: 20 одновременных переводов, встречные переводы без дедлока, откат покупки.
+- **Работает из Lua.** Exports с колбэком вместо Promise, без привязки к ESX и QBCore; пример магазина в `examples/lua-shop`.
+- **Найден и обойдён подвох oxmysql:** исключение в `startTransaction` проглатывается и выглядит как бизнес-отказ. Адаптер различает эти случаи.
+
+## Содержание
+
+- [Возможности](#возможности)
+- [Архитектура](#архитектура)
+- [Как защищено от дюпа](#как-защищено-от-дюпа)
+- [Использование из других ресурсов](#использование-из-других-ресурсов)
+- [Установка на сервер](#установка-на-сервер)
+- [Тесты и разработка](#тесты-и-разработка)
+- [Структура проекта](#структура-проекта)
+- [Документация](#документация)
+- [Связанные проекты](#связанные-проекты)
+- [Лицензия](#лицензия)
+
+## Возможности
 
 |        |                                                                          |
 | ------ | ------------------------------------------------------------------------ |
@@ -62,7 +95,7 @@ flowchart TB
 - покупка, когда предмет не помещается в инвентарь → деньги остаются у игрока;
 - после каждого теста сумма по журналу равна балансу для каждого игрока и счёта.
 
-## Транзакции через oxmysql
+### Транзакции через oxmysql
 
 oxmysql даёт два вида транзакций. `transaction([...])` выполняет заранее известный список запросов, а здесь нужно читать и решать по ходу: «списание прошло? тогда кладём предмет». Поэтому используется `startTransaction(cb)`: одно соединение на весь колбэк, `return false` откатывает.
 
@@ -83,6 +116,9 @@ exports['fivem-rp-economy']:purchase(source, 'cash', total, item, count, functio
 end)
 ```
 
+<details>
+<summary>Таблица exports и коды ошибок</summary>
+
 | Export                     | Аргументы                                                                                        |
 | -------------------------- | ------------------------------------------------------------------------------------------------ |
 | `getBalance`               | `src, cb`                                                                                        |
@@ -91,6 +127,8 @@ end)
 | `purchase`                 | `src, 'cash' \| 'bank', price, item, count, cb` — деньги и предмет одной транзакцией             |
 
 Ошибки: `not_loaded`, `invalid_amount`, `invalid_item`, `invalid_count`, `invalid_reason`, `invalid_account`, `insufficient_funds`, `not_enough_items`, `item_limit`.
+
+</details>
 
 ## Установка на сервер
 
@@ -113,7 +151,7 @@ end)
 
 Для `/pay` и `/give` нужен OneSync (включён по умолчанию): дистанция между игроками считается по серверным координатам.
 
-## Разработка
+## Тесты и разработка
 
 ```bash
 npm ci
@@ -130,7 +168,10 @@ npm run test:integration
 
 В CI оба набора идут на каждый push: проверки и unit-тесты в одном job, интеграционные тесты в другом, с MariaDB 11.4 в service-контейнере.
 
-## Структура
+## Структура проекта
+
+<details>
+<summary>Папки и файлы</summary>
 
 ```
 src/
@@ -150,6 +191,19 @@ tests/                         unit-тесты; tests/integration — на Maria
 docs/security.md               модель угроз
 docs/interview-notes.md        вопросы и ответы по решениям
 ```
+
+</details>
+
+## Документация
+
+- [docs/security.md](docs/security.md): модель угроз и что именно защищено.
+- [docs/interview-notes.md](docs/interview-notes.md): вопросы и ответы по принятым решениям.
+
+## Связанные проекты
+
+- [ragemp-rp-server](https://github.com/ChevvyOkK/ragemp-rp-server): та же защита экономики (журнал, блокировки, тесты на MariaDB) в полном ролевом сервере для RAGE MP.
+- [ragemp-discord-bridge](https://github.com/ChevvyOkK/ragemp-discord-bridge): Discord-бот для RP-сервера через RabbitMQ.
+- [menyoo-map-converter](https://github.com/ChevvyOkK/menyoo-map-converter): превращает карты Menyoo в ресурс FiveM.
 
 ## Лицензия
 
